@@ -238,15 +238,20 @@ const SHOW_SCHEMA = `{
   "confidence": number         // 0-1, how sure you are of the identification
 }`;
 
+// Returns every show in the clip: one for a normal clip, several for
+// compilations like "5 shows to watch if you loved Severance".
 async function identifyFromLink(url, hint, meta) {
-  const prompt = `A user saw this short-form ${platformOf(url)} video and wants to know which TV show or movie the clip is from.
+  const prompt = `A user saw this short-form ${platformOf(url)} video and wants to know which TV shows or movies are in it.
 
 Video URL: ${url}
 ${meta.caption ? `Video caption: ${meta.caption}\n` : ''}${meta.author ? `Posted by: ${meta.author}\n` : ''}${hint ? `User's hint: ${hint}\n` : ''}
 Open the URL if you can, and use search to confirm. Clips are often fan edits, so look for show names, hashtags, character names, or actors in the caption.
-Respond with ONLY a JSON object matching this shape:
+Most clips are from one show, but some are compilations or recommendation lists ("shows like X", "top 5 thrillers"). List every distinct show or movie the video features or recommends, in the order they appear. Don't list shows that are only mentioned in passing as a comparison.
+Respond with ONLY a JSON object: { "shows": [ ...one object per show matching this shape... ] }
 ${SHOW_SCHEMA}`;
-  return parseJSON(await gemini(prompt));
+  const res = parseJSON(await gemini(prompt));
+  const list = Array.isArray(res) ? res : Array.isArray(res.shows) ? res.shows : [res];
+  return list.filter((x) => x && typeof x === 'object').slice(0, 20);
 }
 
 async function identifyFromTitle(title, extra = '') {
@@ -303,20 +308,26 @@ async function addLinks() {
   for (const job of jobs) {
     try {
       const meta = await fetchLinkMeta(job.url);
-      const info = await identifyFromLink(job.url, hint, meta);
-      const link = { url: job.url, platform: platformOf(job.url), caption: meta.caption || '', addedAt: Date.now() };
-      const existing = info.title && findExisting(info.title, info.year);
-      if (existing) {
-        existing.links.push(link);
-        toast(`Added clip to ${existing.title}`);
-      } else {
-        const show = newShow();
-        applyInfo(show, info);
-        if (!show.title) show.title = 'Unknown show';
-        show.links.push(link);
-        shows.unshift(show);
-        ensureEnriched(show, true);
+      let found = (await identifyFromLink(job.url, hint, meta)).filter((x) => x.title);
+      if (!found.length) found = [{ title: 'Unknown show', confidence: 0 }];
+      const link = { url: job.url, platform: platformOf(job.url), caption: meta.caption || '', addedAt: Date.now(), showCount: found.length };
+      let existed = 0;
+      // Reverse so the first show in the video ends up first in the list.
+      for (const info of [...found].reverse()) {
+        const existing = findExisting(info.title, info.year);
+        if (existing) {
+          if (!existing.links.some((l) => l.url === link.url)) existing.links.push({ ...link });
+          existed++;
+        } else {
+          const show = newShow();
+          applyInfo(show, info);
+          show.links.push({ ...link });
+          shows.unshift(show);
+          ensureEnriched(show, true);
+        }
       }
+      if (found.length > 1) toast(`Found ${found.length} shows in that clip${existed ? ` (${existed} already in your list)` : ''}`, 4500);
+      else if (existed) toast(`Added clip to ${found[0].title}`);
       persist();
     } catch (e) {
       console.error(e);
@@ -716,7 +727,7 @@ function renderDetail() {
     const cls = pf === 'TikTok' ? 'tiktok' : pf === 'Instagram' ? 'instagram' : 'other';
     return `<a class="clip" href="${esc(l.url)}" target="_blank" rel="noopener">
       <span class="src ${cls}">${pf === 'TikTok' ? '♪' : pf === 'Instagram' ? '◎' : '↗'}</span>
-      <span class="txt"><div>${esc(pf)} clip</div><small>${esc(l.caption || l.url)}</small></span>
+      <span class="txt"><div>${esc(pf)} clip${l.showCount > 1 ? ` · 1 of ${l.showCount} shows` : ''}</div><small>${esc(l.caption || l.url)}</small></span>
       ${icon('external')}</a>`;
   }).join('');
   const backdrop = x.backdrop || s.poster;
