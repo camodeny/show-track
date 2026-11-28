@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Show Track</title>
+  <meta name="theme-color" content="#0b0c10">
+  <meta name="color-scheme" content="dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Show Track">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&display=swap">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="appbar">
+    <div class="brand">
+      <img src="assets/icon.svg" alt="" width="28" height="28">
+      <span>Show Track</span>
+    </div>
+    <div class="appbar-actions">
+      <button id="searchToggle" class="icon-btn" aria-label="Search" data-icon="search"></button>
+      <button id="settingsBtn" class="icon-btn" aria-label="Settings" data-icon="gear"></button>
+    </div>
+  </header>
+
+  <div id="searchWrap" class="search-wrap" hidden>
+    <input id="searchInput" type="search" placeholder="Search your shows" autocomplete="off" enterkeyhint="search">
+  </div>
+
+  <main>
+    <section id="hero"></section>
+    <section id="upNext" class="up-next" hidden></section>
+
+    <nav class="tabs scroll-x" id="statusTabs" aria-label="Status">
+      <button data-status="all" class="active">All</button>
+      <button data-status="want">Watchlist</button>
+      <button data-status="watching">Watching</button>
+      <button data-status="watched">Watched</button>
+      <button data-status="dropped">Dropped</button>
+    </nav>
+
+    <div class="chips scroll-x" id="genreChips"></div>
+
+    <div class="listbar">
+      <span id="countLabel"></span>
+      <label class="sort">
+        <span class="sr-only">Sort</span>
+        <select id="sortSelect">
+          <option value="match">Best match</option>
+          <option value="recent">Recently added</option>
+          <option value="rating">My rating</option>
+          <option value="title">A–Z</option>
+        </select>
+      </label>
+    </div>
+
+    <section id="grid" class="poster-grid"></section>
+
+    <div id="emptyState" class="empty" hidden>
+      <div class="empty-art" aria-hidden="true">
+        <span></span><span></span><span></span>
+      </div>
+      <h2>Your shows live here</h2>
+      <p>Share a TikTok or Instagram clip to Show Track, or paste the link. Gemini works out which show it's from.</p>
+      <button class="btn primary" data-open="add">Add your first clip</button>
+    </div>
+  </main>
+
+  <button id="fab" class="fab" data-open="add"><span data-icon="plus"></span>Add clip</button>
+
+  <!-- Add -->
+  <dialog id="addSheet" class="sheet" tabindex="-1">
+    <div class="grabber"></div>
+    <div class="sheet-body">
+      <h2>Add a clip</h2>
+      <p class="muted">Paste TikTok or Instagram links, one per line. Gemini finds the show.</p>
+      <div class="paste-box">
+        <textarea id="linksInput" rows="3" placeholder="https://www.tiktok.com/…" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+        <button id="pasteBtn" type="button" class="pill-btn"><span data-icon="clipboard"></span>Paste</button>
+      </div>
+      <input id="hintInput" type="text" placeholder="Hint (optional): actor, caption, anything">
+      <button id="addBtn" class="btn primary block">Find the show</button>
+
+      <div class="or"><span>or add by title</span></div>
+      <form id="titleForm" class="inline-form">
+        <input id="titleInput" type="text" placeholder="e.g. Severance" enterkeyhint="go" autocomplete="off">
+        <button class="btn">Add</button>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Detail -->
+  <dialog id="detailSheet" class="page" tabindex="-1">
+    <div class="page-bar">
+      <button id="detailClose" class="icon-btn glass" aria-label="Close" data-icon="down"></button>
+      <span id="detailTitle"></span>
+    </div>
+    <div id="detailBody"></div>
+  </dialog>
+
+  <!-- Trailer -->
+  <dialog id="trailerSheet" class="sheet trailer" tabindex="-1">
+    <div class="grabber"></div>
+    <div id="trailerFrame" class="trailer-frame"></div>
+  </dialog>
+
+  <!-- Edit -->
+  <dialog id="editSheet" class="sheet" tabindex="-1">
+    <div class="grabber"></div>
+    <form method="dialog" class="sheet-body" id="editForm">
+      <h2 id="editHeading">Edit show</h2>
+      <label>Title <input name="title" required autocomplete="off"></label>
+      <div class="two">
+        <label>Year <input name="year" inputmode="numeric" autocomplete="off"></label>
+        <label>Type
+          <select name="type">
+            <option>TV Series</option><option>Movie</option><option>Anime</option>
+            <option>Documentary</option><option>Miniseries</option><option>Other</option>
+          </select>
+        </label>
+      </div>
+      <label>Genres <input name="genres" placeholder="Drama, Thriller" autocomplete="off"></label>
+      <label>Synopsis <textarea name="synopsis" rows="3"></textarea></label>
+      <label>Notes <textarea name="notes" rows="2" placeholder="Who recommended it, where you left off…"></textarea></label>
+      <button type="button" id="refetchBtn" class="btn block"><span data-icon="sparkle"></span>Refill details with Gemini</button>
+      <div class="two">
+        <button value="cancel" class="btn" formnovalidate>Cancel</button>
+        <button value="save" class="btn primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Settings -->
+  <dialog id="settingsSheet" class="sheet" tabindex="-1">
+    <div class="grabber"></div>
+    <form method="dialog" class="sheet-body">
+      <h2>Settings</h2>
+      <label>Gemini API key
+        <div class="key-row">
+          <input id="apiKeyInput" type="password" placeholder="AIza…" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <button type="button" data-reveal="apiKeyInput" class="pill-btn">Show</button>
+        </div>
+      </label>
+      <p class="muted small">Identifies shows from clips. Free at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.</p>
+      <label>Model <input id="modelInput" type="text" placeholder="gemini-flash-latest" autocapitalize="off" spellcheck="false"></label>
+
+      <div class="settings-group">
+        <h3>Extra show info <span class="muted small">(optional, free)</span></h3>
+        <label>TMDB key or read access token
+          <div class="key-row">
+            <input id="tmdbKeyInput" type="password" placeholder="API key or eyJ… token" autocomplete="off" autocapitalize="off" spellcheck="false">
+            <button type="button" data-reveal="tmdbKeyInput" class="pill-btn">Show</button>
+          </div>
+        </label>
+        <p class="muted small">Adds trailers, sharper art, where to stream with logos, cast photos and "More like this". Free at <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org/settings/api</a>.</p>
+        <label>OMDb key
+          <div class="key-row">
+            <input id="omdbKeyInput" type="password" placeholder="8 characters" autocomplete="off" autocapitalize="off" spellcheck="false">
+            <button type="button" data-reveal="omdbKeyInput" class="pill-btn">Show</button>
+          </div>
+        </label>
+        <p class="muted small">Adds IMDb, Rotten Tomatoes and Metacritic scores. Free at <a href="https://www.omdbapi.com/apikey.aspx" target="_blank" rel="noopener">omdbapi.com</a>.</p>
+      </div>
+      <p class="muted small">Keys are saved on this device only.</p>
+      <div class="two">
+        <button type="button" id="exportBtn" class="btn">Export library</button>
+        <button type="button" id="importBtn" class="btn">Import library</button>
+      </div>
+      <input id="importFile" type="file" accept="application/json" hidden>
+      <div class="two">
+        <button value="cancel" class="btn" formnovalidate>Cancel</button>
+        <button value="save" class="btn primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Discover -->
+  <dialog id="discoverSheet" class="sheet tall" tabindex="-1">
+    <div class="grabber"></div>
+    <div class="sheet-body">
+      <h2>Picked for you</h2>
+      <p class="muted">Gemini's suggestions, based on how you've rated things.</p>
+      <div id="discoverList" class="discover-list"></div>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script src="sources.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
