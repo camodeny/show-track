@@ -53,6 +53,7 @@ const ICONS = {
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   tv: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="m8 2 4 4 4-4"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>',
 };
 const icon = (name) => `<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
 const STAR = '<svg class="i" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.8l2.9 6 6.5.8-4.8 4.5 1.2 6.5L12 17.4l-5.8 3.2 1.2-6.5L2.6 9.6l6.5-.8z"/></svg>';
@@ -174,28 +175,93 @@ function posterHTML(s, cls = '', overlay = '') {
 }
 
 // ---------- Link metadata ----------
-// TikTok exposes a public oEmbed endpoint with the caption; Instagram doesn't.
-async function fetchLinkMeta(url) {
-  if (platformOf(url) !== 'TikTok') return {};
+// Drop tracking params (?igsh=, ?fqnt=, ?_r=…) so the same post isn't saved twice.
+function cleanUrl(url) {
   try {
-    const res = await fetch('https://www.tiktok.com/oembed?url=' + encodeURIComponent(url));
-    if (!res.ok) return {};
-    const j = await res.json();
-    return { caption: j.title || '', author: j.author_name || '' };
+    const u = new URL(url);
+    if (/(^|\.)(instagram|tiktok)\.com$/i.test(u.hostname)) u.search = '';
+    u.hash = '';
+    return u.toString();
   } catch {
-    return {};
+    return url;
   }
 }
 
+// Shrink an image and wrap it as a Gemini inline_data part.
+async function imagePart(source, max = 1024) {
+  const blob = source instanceof Blob ? source : await fetch(source, { referrerPolicy: 'no-referrer' }).then((r) => {
+    if (!r.ok) throw new Error('Image ' + r.status);
+    return r.blob();
+  });
+  const bmp = await createImageBitmap(blob);
+  const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const cv = document.createElement('canvas');
+  cv.width = Math.round(bmp.width * scale);
+  cv.height = Math.round(bmp.height * scale);
+  cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+  const jpeg = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.82));
+  const data = await new Promise((res) => {
+    const fr = new FileReader();
+    fr.onload = () => res(String(fr.result).split(',')[1]);
+    fr.readAsDataURL(jpeg);
+  });
+  return { inline_data: { mime_type: 'image/jpeg', data } };
+}
+
+// TikTok's public oEmbed gives the caption and cover image (titles are often written on it).
+async function tiktokMeta(url) {
+  const res = await fetch('https://www.tiktok.com/oembed?url=' + encodeURIComponent(url));
+  if (!res.ok) return {};
+  const j = await res.json();
+  const cover = j.thumbnail_url ? await imagePart(j.thumbnail_url).catch(() => null) : null;
+  return { caption: j.title || '', author: j.author_name || '', images: cover ? [cover] : [] };
+}
+
+// Instagram blocks browser requests, so its public embed page is read through Jina Reader
+// (free, no key). The raw HTML carries the caption and every carousel slide, which matters
+// for "if you liked X, watch these" posts where the titles only appear on the slides.
+async function instagramMeta(url) {
+  const code = url.match(/instagram\.com\/(?:[^/]+\/)?(?:p|reels?|tv)\/([A-Za-z0-9_-]+)/i)?.[1];
+  if (!code) return {};
+  const res = await fetch(`https://r.jina.ai/https://www.instagram.com/p/${code}/embed/captioned/`, { headers: { 'X-Return-Format': 'html' } });
+  if (!res.ok) return {};
+  const raw = await res.text();
+  const doc = new DOMParser().parseFromString(raw, 'text/html');
+  const author = doc.querySelector('.UsernameText')?.textContent.trim() || '';
+  let caption = (doc.querySelector('.Caption')?.textContent || '').replace(/\s+/g, ' ').replace(/View all [\d,]+ comments?/i, '').trim();
+  if (author && caption.startsWith(author)) caption = caption.slice(author.length).trim();
+  const slides = [];
+  for (const m of raw.matchAll(/display_url\\*"\s*:\s*\\*"(https:.*?)\\*"/g)) {
+    const u = m[1].replace(/\\+\//g, '/').replace(/\\+u([0-9a-f]{4})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+    if (!slides.includes(u)) slides.push(u);
+  }
+  if (!slides.length) {
+    const img = doc.querySelector('.EmbeddedMediaImage')?.getAttribute('src');
+    if (img) slides.push(img);
+  }
+  const images = (await Promise.all(slides.slice(0, 12).map((u) => imagePart(u).catch(() => null)))).filter(Boolean);
+  return { caption, author, images };
+}
+
+async function fetchLinkMeta(url) {
+  try {
+    if (platformOf(url) === 'TikTok') return await tiktokMeta(url);
+    if (platformOf(url) === 'Instagram') return await instagramMeta(url);
+  } catch (err) {
+    console.warn('Link preview failed', err);
+  }
+  return {};
+}
+
 // ---------- Gemini ----------
-async function gemini(prompt, { tools = true } = {}) {
+async function gemini(prompt, { tools = true, images = [] } = {}) {
   if (!settings.apiKey) {
     openSettings();
     throw new Error('Add your Gemini API key first.');
   }
   const model = (settings.model || DEFAULT_MODEL).trim();
   const body = {
-    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    contents: [{ role: 'user', parts: [...images, { text: prompt }] }],
     generationConfig: { temperature: 0.2 },
   };
   if (tools) body.tools = [{ url_context: {} }, { google_search: {} }];
@@ -209,7 +275,7 @@ async function gemini(prompt, { tools = true } = {}) {
   if (!res.ok) {
     const msg = data?.error?.message || `HTTP ${res.status}`;
     // Some models don't support combined tools; retry once without them.
-    if (tools && res.status === 400 && /tool|url_context|search/i.test(msg)) return gemini(prompt, { tools: false });
+    if (tools && res.status === 400 && /tool|url_context|search/i.test(msg)) return gemini(prompt, { tools: false, images });
     throw new Error('Gemini: ' + msg);
   }
   const text = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
@@ -238,18 +304,19 @@ const SHOW_SCHEMA = `{
   "confidence": number         // 0-1, how sure you are of the identification
 }`;
 
-// Returns every show in the clip: one for a normal clip, several for
+// Returns every show in a clip, post or screenshots: one for a normal clip, several for
 // compilations like "5 shows to watch if you loved Severance".
-async function identifyFromLink(url, hint, meta) {
-  const prompt = `A user saw this short-form ${platformOf(url)} video and wants to know which TV shows or movies are in it.
+async function identifyShows({ url = '', hint = '', meta = {} }) {
+  const n = meta.images?.length || 0;
+  const source = url ? `this ${platformOf(url)} post` : 'these screenshots';
+  const prompt = `A user saw ${source} and wants to know which TV shows or movies are in it.
 
-Video URL: ${url}
-${meta.caption ? `Video caption: ${meta.caption}\n` : ''}${meta.author ? `Posted by: ${meta.author}\n` : ''}${hint ? `User's hint: ${hint}\n` : ''}
-Open the URL if you can, and use search to confirm. Clips are often fan edits, so look for show names, hashtags, character names, or actors in the caption.
-Most clips are from one show, but some are compilations or recommendation lists ("shows like X", "top 5 thrillers"). List every distinct show or movie the video features or recommends, in the order they appear. Don't list shows that are only mentioned in passing as a comparison.
+${url ? `URL: ${url}\n` : ''}${meta.caption ? `Caption: ${meta.caption}\n` : ''}${meta.author ? `Posted by: ${meta.author}\n` : ''}${hint ? `User's hint: ${hint}\n` : ''}${n ? `Attached: ${n} image${n > 1 ? 's' : ''} from it${n > 1 ? ', in order (carousel slides, cover frames or screenshots)' : ''}. Read any titles, posters or logos shown on them; recommendation lists usually put each title on its own slide.\n` : ''}
+${url ? 'Open the URL if you can, and use search to confirm. ' : 'Use search to confirm. '}Clips are often fan edits, so look for show names, hashtags, character names, or actors.
+Most posts are about one show, but some are compilations or recommendation lists ("if you liked X, watch these", "top 5 thrillers"). List every distinct show or movie it features or recommends, in the order they appear. Don't include a show that's only the point of comparison (the X in "if you liked X").
 Respond with ONLY a JSON object: { "shows": [ ...one object per show matching this shape... ] }
 ${SHOW_SCHEMA}`;
-  const res = parseJSON(await gemini(prompt));
+  const res = parseJSON(await gemini(prompt, { images: meta.images || [] }));
   const list = Array.isArray(res) ? res : Array.isArray(res.shows) ? res.shows : [res];
   return list.filter((x) => x && typeof x === 'object').slice(0, 20);
 }
@@ -289,7 +356,7 @@ function newShow() {
 
 // ---------- Adding ----------
 async function addLinks() {
-  const urls = [...new Set($('#linksInput').value.split(/\s+/).map((s) => s.trim()).filter((s) => /^https?:\/\//i.test(s)))];
+  const urls = [...new Set($('#linksInput').value.split(/\s+/).map((s) => s.trim()).filter((s) => /^https?:\/\//i.test(s)).map(cleanUrl))];
   const hint = $('#hintInput').value.trim();
   if (!urls.length) return toast('Paste at least one link.');
   if (!settings.apiKey) { closeSheet('#addSheet'); openSettings(); return toast('Add your Gemini API key first.'); }
@@ -308,27 +375,8 @@ async function addLinks() {
   for (const job of jobs) {
     try {
       const meta = await fetchLinkMeta(job.url);
-      let found = (await identifyFromLink(job.url, hint, meta)).filter((x) => x.title);
-      if (!found.length) found = [{ title: 'Unknown show', confidence: 0 }];
-      const link = { url: job.url, platform: platformOf(job.url), caption: meta.caption || '', addedAt: Date.now(), showCount: found.length };
-      let existed = 0;
-      // Reverse so the first show in the video ends up first in the list.
-      for (const info of [...found].reverse()) {
-        const existing = findExisting(info.title, info.year);
-        if (existing) {
-          if (!existing.links.some((l) => l.url === link.url)) existing.links.push({ ...link });
-          existed++;
-        } else {
-          const show = newShow();
-          applyInfo(show, info);
-          show.links.push({ ...link });
-          shows.unshift(show);
-          ensureEnriched(show, true);
-        }
-      }
-      if (found.length > 1) toast(`Found ${found.length} shows in that clip${existed ? ` (${existed} already in your list)` : ''}`, 4500);
-      else if (existed) toast(`Added clip to ${found[0].title}`);
-      persist();
+      const found = await identifyShows({ url: job.url, hint, meta });
+      saveFound(found, { url: job.url, platform: platformOf(job.url), caption: meta.caption || '' });
     } catch (e) {
       console.error(e);
       failed.push(job.url);
@@ -339,6 +387,54 @@ async function addLinks() {
     }
   }
   if (failed.length) $('#linksInput').value = failed.join('\n');
+}
+
+// Add each identified show (or attach the source to shows already in the library).
+function saveFound(found, link) {
+  found = found.filter((x) => x.title);
+  if (!found.length) found = [{ title: 'Unknown show', confidence: 0 }];
+  link = { ...link, addedAt: Date.now(), showCount: found.length };
+  let existed = 0;
+  // Reverse so the first show in the post ends up first in the list.
+  for (const info of [...found].reverse()) {
+    const existing = findExisting(info.title, info.year);
+    if (existing) {
+      if (!link.url || !existing.links.some((l) => l.url === link.url)) existing.links.push({ ...link });
+      existed++;
+    } else {
+      const show = newShow();
+      applyInfo(show, info);
+      show.links.push({ ...link });
+      shows.unshift(show);
+      ensureEnriched(show, true);
+    }
+  }
+  const what = link.url ? 'that post' : 'those screenshots';
+  if (found.length > 1) toast(`Found ${found.length} shows in ${what}${existed ? ` (${existed} already in your list)` : ''}`, 4500);
+  else if (existed) toast(`${found[0].title} is already in your list`);
+  persist();
+}
+
+async function addFromScreenshots(files) {
+  if (!files.length) return;
+  if (!settings.apiKey) { closeSheet('#addSheet'); openSettings(); return toast('Add your Gemini API key first.'); }
+  const hint = $('#hintInput').value.trim();
+  $('#hintInput').value = '';
+  closeSheet('#addSheet');
+  const job = { id: uid(), url: `${files.length} screenshot${files.length > 1 ? 's' : ''}` };
+  pending.push(job);
+  render();
+  try {
+    const images = await Promise.all([...files].slice(0, 12).map((f) => imagePart(f)));
+    const found = await identifyShows({ hint, meta: { images } });
+    saveFound(found, { url: '', platform: 'Screenshot', caption: hint });
+  } catch (e) {
+    console.error(e);
+    toast(e.message, 6000);
+  } finally {
+    pending = pending.filter((p) => p !== job);
+    render();
+  }
 }
 
 async function addByTitle(title) {
@@ -722,7 +818,7 @@ function renderDetail() {
     x.officialSite && ['Official site', x.officialSite],
     x.tmdbId && ['TMDB', `https://www.themoviedb.org/${x.tmdbKind}/${x.tmdbId}`],
   ].filter(Boolean);
-  const clips = s.links.map((l) => {
+  const clips = s.links.filter((l) => l.url).map((l) => {
     const pf = l.platform || platformOf(l.url);
     const cls = pf === 'TikTok' ? 'tiktok' : pf === 'Instagram' ? 'instagram' : 'other';
     return `<a class="clip" href="${esc(l.url)}" target="_blank" rel="noopener">
@@ -1125,6 +1221,11 @@ document.addEventListener('click', (e) => {
   else if (open === 'discover') discover();
 });
 $('#addBtn').addEventListener('click', addLinks);
+$('#shotsBtn').addEventListener('click', () => $('#shotsInput').click());
+$('#shotsInput').addEventListener('change', (e) => {
+  addFromScreenshots([...e.target.files]);
+  e.target.value = '';
+});
 $('#pasteBtn').addEventListener('click', async () => {
   try {
     const text = await navigator.clipboard.readText();

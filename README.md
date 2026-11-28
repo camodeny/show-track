@@ -23,7 +23,11 @@ Installing on a phone needs HTTPS. Host the folder on any static host (GitHub Pa
 
 ## How it works
 
-- **Identify:** for TikTok links, the app pulls the caption from TikTok's public oEmbed endpoint. It then asks Gemini, with URL context and Google Search grounding, to name the show and return its genres, synopsis, where to stream it, and a critic score. Instagram doesn't expose captions, so typing a hint in the optional box helps a lot there.
+- **Identify:** the app gathers what it can about a link, then asks Gemini (with URL context and Google Search) to name every show in it. Compilations and "if you liked X, watch these" posts add each show.
+  - TikTok: caption and cover image from TikTok's public oEmbed.
+  - Instagram: Instagram blocks browsers, so the public embed page is read through [Jina Reader](https://jina.ai/reader) (free, no key). This provides the caption and every carousel slide, and the slides go to Gemini as images.
+  - **From screenshots:** for anything a link can't reach, pick screenshots and Gemini reads them.
+  - Tracking parameters like `?igsh=` are stripped, so the same post isn't added twice.
 - **Show info:** each show page pulls from free sources:
   - [TVMaze](https://www.tvmaze.com/api) (no key): episodes, air dates, network, cast, backdrops. This powers episode tracking, the **Up next** row and "new episode" badges.
   - Wikipedia and [Wikidata](https://www.wikidata.org) (no key): movie posters, plot, director, cast, IMDb links.
