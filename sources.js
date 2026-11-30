@@ -85,7 +85,9 @@ const TAG_RULES = [
   ['Afterlife', /afterlife|heaven|purgatory|life after death/],
   ['Double Lives', /identity (swap|theft)|double life|doppelg|impost[eo]r|secret identity/],
   ['Serial Killer', /serial killer/],
-  ['Detective', /detective|investigat|whodunit|murder mystery|private eye|suspicious death/],
+  ['Whodunit', /whodunit|murder mystery|locked room|suspicious death/],
+  ['Detective', /detective|investigat|private eye|sleuth/],
+  ['Noir', /\bnoir\b/],
   ['Police', /police|^cops?$/],
   ['Drug Trade', /drug (dealer|lord|cartel|trafficking|trade)|cartel|meth|cocaine|heroin|narco/],
   ['Organized Crime', /mafia|\bmob\b|gangster|organized crime|yakuza|crime family|\bgangs?\b/],
@@ -123,16 +125,34 @@ const TAG_RULES = [
   ['LGBTQ+', /lgbt|\bgay\b|lesbian|queer|transgender/],
   ['Dark & Gritty', /^dark$|gritty|^violent$|brutal|^bleak$/],
   ['Cerebral', /intellectual|cerebral|philosoph/],
-  ['Feel-Good', /feel[- ]good|heartwarming|wholesome|^uplifting$|^hopeful$|cozy/],
+  ['Feel-Good', /feel[- ]good|heartwarming|wholesome|^uplifting$|^hopeful$|^cozy$|lighthearted|joyful|comforting|whimsical/],
   ['Based on a Book', /based on (novel|book|novel or book|short story)/],
   ['Based on a Comic', /based on (comic|manga|graphic novel)/],
   ['Based on a Game', /based on (a )?video ?game/],
 ];
-const TAGS = TAG_RULES.map(([t]) => t);
+// Tags that depend on a mix of genre and tone, like a cozy mystery: a murder to solve, but light.
+const COMBO_TAGS = ['Cozy Mystery', 'Cozy Fantasy', 'Comfort Comedy'];
+const TAGS = [...COMBO_TAGS, ...TAG_RULES.map(([t]) => t)];
 
-function buildTags({ keywords = [], tvmaze = [] }) {
+const LIGHT_TONE = /lighthearted|playful|joyful|comforting|whimsical|charming|cozy|cosy|calm|feel[- ]good|heartwarming|wholesome|sympathetic|understated|quirky/;
+const DARK_TONE = /serial killer|grim|depressing|dreary|bleak|gritty|violent|brutal|child murder|disturbing|gore|torture|psychopath/;
+
+function comboTags(genres, kws) {
+  const has = (re) => kws.some((k) => re.test(k));
+  const light = has(LIGHT_TONE) || genres.includes('Comedy') || genres.includes('Sitcom');
+  const dark = has(DARK_TONE);
+  const out = [];
+  // A crime to solve, not just a mystery-shaped plot (keeps out things like Upload).
+  const mystery = has(/whodunit|murder|detective|sleuth|investigat/) || (genres.includes('Mystery') && genres.includes('Crime'));
+  if (has(/cos?zy (crime|mystery)|cosy crime|amateur (sleuth|detective)/) || (mystery && light && !dark)) out.push('Cozy Mystery');
+  if (genres.includes('Fantasy') && has(/cozy|cosy|whimsical|heartwarming|wholesome|fairy tale|comforting/) && !dark) out.push('Cozy Fantasy');
+  if ((genres.includes('Comedy') || genres.includes('Sitcom')) && has(/feel[- ]good|heartwarming|wholesome|comforting|found family|optimis/) && !dark) out.push('Comfort Comedy');
+  return out;
+}
+
+function buildTags({ keywords = [], tvmaze = [], genres = [] }) {
   const kws = keywords.map((k) => k.toLowerCase());
-  const out = TAG_RULES.filter(([, re]) => kws.some((k) => re.test(k))).map(([t]) => t);
+  const out = [...comboTags(genres, kws), ...TAG_RULES.filter(([, re]) => kws.some((k) => re.test(k))).map(([t]) => t)];
   for (const g of tvmaze) if (TVMAZE_TAG[g]) out.push(TVMAZE_TAG[g]);
   return [...new Set(out)].slice(0, 6);
 }
@@ -406,7 +426,7 @@ function posterHue(url) {
 
 // ---------- Everything for one show ----------
 // Bump when enrichShow starts returning new fields, so saved shows get refreshed.
-const EXT_VERSION = 2;
+const EXT_VERSION = 3;
 // keys: { tmdb, omdb } – both optional. Higher-quality sources win when they have data.
 async function enrichShow(show, keys = {}) {
   const ext = { fetchedAt: Date.now() };
@@ -499,7 +519,7 @@ async function enrichShow(show, keys = {}) {
 
   const tagInput = { tmdbIds: ext.genreIds || [], tvmaze: ext.tvmazeGenres || [], keywords: ext.keywords || [] };
   ext.genres = buildGenres(tagInput);
-  ext.tags = buildTags(tagInput);
+  ext.tags = buildTags({ ...tagInput, genres: ext.genres });
   ext.v = EXT_VERSION;
 
   ext.hue = await posterHue(ext.poster || show.poster);
