@@ -47,6 +47,7 @@
     </nav>
 
     <div class="chips scroll-x" id="genreChips"></div>
+    <div class="chips sub scroll-x" id="tagChips" aria-label="Tags" hidden></div>
 
     <div class="listbar">
       <span id="countLabel"></span>
@@ -129,6 +130,7 @@
         </label>
       </div>
       <label>Genres <input name="genres" placeholder="Drama, Thriller" autocomplete="off"></label>
+      <label>Tags <input name="tags" placeholder="Dystopian, Workplace, Mind-Bending" autocomplete="off"></label>
       <label>Synopsis <textarea name="synopsis" rows="3"></textarea></label>
       <label>Notes <textarea name="notes" rows="2" placeholder="Who recommended it, where you left off…"></textarea></label>
       <button type="button" id="refetchBtn" class="btn block"><span data-icon="sparkle"></span>Refill details with Gemini</button>

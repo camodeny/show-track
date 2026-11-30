@@ -28,6 +28,115 @@ const TMDB_GENRES = {
 };
 const tmdbGenres = (ids) => [...new Set((ids || []).map((id) => TMDB_GENRES[id]).filter(Boolean))].slice(0, 4);
 
+// ---------- Genres and nuanced tags ----------
+// TVMaze's genre names mapped onto ours. Anything not listed is passed through as-is.
+const TVMAZE_GENRE = { 'Science-Fiction': 'Sci-Fi', History: 'Historical', Children: 'Kids', Music: 'Musical' };
+// TVMaze genres that are really sub-genres, so they become tags instead.
+const TVMAZE_TAG = { Supernatural: 'Supernatural', Espionage: 'Spy', Legal: 'Legal', Medical: 'Medical', Food: 'Cooking' };
+
+// Broad genres, built from TMDB's genres, then TVMaze's, then a few TMDB keywords.
+// TMDB lumps TV genres together ("Sci-Fi & Fantasy", "Action & Adventure") and has no
+// Thriller or Horror for TV, so the other two sources fill that in.
+function buildGenres({ tmdbIds = [], tvmaze = [], keywords = [] }) {
+  const kw = keywords.join(' | ').toLowerCase();
+  const tvm = tvmaze.filter((g) => !TVMAZE_TAG[g]).map((g) => TVMAZE_GENRE[g] || g);
+  const out = [];
+  for (const id of tmdbIds) {
+    if (id === 10765) {
+      let sci = tvm.includes('Sci-Fi') || /sci-?fi|science fiction|outer space|alien|robot|technolog|dystopi|time travel|future/.test(kw);
+      let fan = tvm.includes('Fantasy') || /fantasy|magic|dragon|wizard|witch|mytholog|fairy tale|sword and sorcery/.test(kw);
+      if (!sci && !fan) sci = fan = true;
+      if (sci) out.push('Sci-Fi');
+      if (fan) out.push('Fantasy');
+    } else if (id === 10759) {
+      out.push('Action');
+      if (tvm.includes('Adventure')) out.push('Adventure');
+    } else if (TMDB_GENRES[id]) {
+      out.push(TMDB_GENRES[id]);
+    }
+  }
+  out.push(...tvm);
+  const promote = [
+    ['Thriller', /thriller/], ['Horror', /\bhorror\b/], ['Superhero', /superhero/],
+    ['Sitcom', /sitcom/], ['Teen', /teen drama|teenager|high school(?! teacher)/], ['Anime', /\banime\b/],
+  ];
+  for (const [g, re] of promote) if (re.test(kw)) out.push(g);
+  return [...new Set(out.map((g) => canonicalGenre(g)).filter(Boolean))].slice(0, 5);
+}
+
+// Nuanced tags from TMDB keywords, most defining first. Each rule matches whole keywords.
+const TAG_RULES = [
+  ['Dystopian', /dystopi|totalitarian|surveillance state|authoritarian/],
+  ['Post-Apocalyptic', /post[- ]apocalyp|apocalypse|end of the world|pandemic|outbreak/],
+  ['Time Travel', /time travel|time loop|time machine/],
+  ['Mind-Bending', /alternat(e|ive) (reality|universe)|parallel (world|universe)|multiverse|simulat|dream world|subconscious|^memory$|memory loss|amnesia|high concept|surreal/],
+  ['AI & Robots', /artificial intelligence|^a\.?i\.?$|robot|android|cyborg|sentient/],
+  ['Tech', /technology|hacker|hacking|cyber|virtual reality|social media|internet|silicon valley/],
+  ['Space', /outer space|spaceship|spacecraft|space travel|astronaut|space station|space opera|galax|planet/],
+  ['Aliens', /alien|extraterrestrial|first contact|ufo/],
+  ['Near Future', /near future|futuristic/],
+  ['Anthology', /anthology/],
+  ['Dark Comedy', /dark comedy|black comedy|dark humou?r/],
+  ['Satire', /satir|parody|spoof/],
+  ['Mockumentary', /mockumentary/],
+  ['Workplace', /workplace|^office$|office politics|coworker|co-worker|corporat/],
+  ['Psychological', /psycholog|psychopath|sociopath|narcissis|mental (illness|disorder)|schizophren|psychiatr|manipulation|paranoia|obsession|gaslight/],
+  ['Clones & Biotech', /clon(e|ing)|genetic|eugenic|biotech/],
+  ['Afterlife', /afterlife|heaven|purgatory|life after death/],
+  ['Double Lives', /identity (swap|theft)|double life|doppelg|impost[eo]r|secret identity/],
+  ['Serial Killer', /serial killer/],
+  ['Detective', /detective|investigat|whodunit|murder mystery|private eye|suspicious death/],
+  ['Police', /police|^cops?$/],
+  ['Drug Trade', /drug (dealer|lord|cartel|trafficking|trade)|cartel|meth|cocaine|heroin|narco/],
+  ['Organized Crime', /mafia|\bmob\b|gangster|organized crime|yakuza|crime family|\bgangs?\b/],
+  ['Heist', /heist|robbery|bank robber|con artist|con man|swindl/],
+  ['Legal', /^lawyers?$|attorney|courtroom|law firm|legal (drama|thriller)|^trial$/],
+  ['Medical', /^hospital$|doctor|surgeon|medical drama|nurse|paramedic/],
+  ['Political', /(?<!office )politic|president|white house|election|government|senat/],
+  ['Spy', /\bspy\b|spies|espionage|secret agent|\bcia\b|mi6|undercover|kgb/],
+  ['Conspiracy', /conspiracy|cover[- ]up|secret (organization|society)/],
+  ['Cult', /\bcults?\b/],
+  ['Supernatural', /supernatural|ghost|haunt|demon|possession|paranormal|occult|curse/],
+  ['Zombies', /zombie|undead/],
+  ['Vampires', /vampire/],
+  ['Monsters', /monster|creature|kaiju|werewolf/],
+  ['Epic Fantasy', /fantasy world|dragon|sword and sorcery|high fantasy|epic fantasy|medieval/],
+  ['Magic', /magic|wizard|witch|sorcer/],
+  ['Mythology', /mytholog|greek god|norse/],
+  ['Survival', /survival|stranded|plane crash|wilderness/],
+  ['Revenge', /revenge|vengeance/],
+  ['Prison', /prison|inmate|\bjail/],
+  ['Period Piece', /period (drama|piece)|\d\d?th century|victorian|regency|aristocra|\b1[89]\d0s\b/],
+  ['True Story', /based on (a )?true story|true crime|biograph|based on real/],
+  ['Coming of Age', /coming of age|growing up|adolescen|puberty/],
+  ['High School', /high school(?! teacher)|teen drama/],
+  ['College', /college|university|campus/],
+  ['Small Town', /small town|rural/],
+  ['Family Drama', /family (drama|relationships|secrets|business|dynamics|feud)|dysfunctional family|siblings/],
+  ['Rom-Com', /romantic comedy|rom-?com/],
+  ['Slasher', /slasher/],
+  ['Neo-Western', /neo-?western|modern western/],
+  ['Martial Arts', /martial arts|kung fu|samurai|ninja/],
+  ['Sports', /\bsports?\b|football|basketball|baseball|boxing|soccer|hockey|racing|olympic/],
+  ['Music', /musician|singer|rock band|music industry|hip hop|rapper/],
+  ['Cooking', /\bcook|chef|restaurant|kitchen|baking/],
+  ['LGBTQ+', /lgbt|\bgay\b|lesbian|queer|transgender/],
+  ['Dark & Gritty', /^dark$|gritty|^violent$|brutal|^bleak$/],
+  ['Cerebral', /intellectual|cerebral|philosoph/],
+  ['Feel-Good', /feel[- ]good|heartwarming|wholesome|^uplifting$|^hopeful$|cozy/],
+  ['Based on a Book', /based on (novel|book|novel or book|short story)/],
+  ['Based on a Comic', /based on (comic|manga|graphic novel)/],
+  ['Based on a Game', /based on (a )?video ?game/],
+];
+const TAGS = TAG_RULES.map(([t]) => t);
+
+function buildTags({ keywords = [], tvmaze = [] }) {
+  const kws = keywords.map((k) => k.toLowerCase());
+  const out = TAG_RULES.filter(([, re]) => kws.some((k) => re.test(k))).map(([t]) => t);
+  for (const g of tvmaze) if (TVMAZE_TAG[g]) out.push(TVMAZE_TAG[g]);
+  return [...new Set(out)].slice(0, 6);
+}
+
 const tmdb = {
   // Accepts either a v3 API key or a v4 read access token (the long "eyJ…" one).
   async get(key, path, params = {}) {
@@ -58,8 +167,8 @@ const tmdb = {
 
   async details(key, kind, id) {
     const append = kind === 'tv'
-      ? 'videos,watch/providers,aggregate_credits,recommendations,external_ids,content_ratings'
-      : 'videos,watch/providers,credits,recommendations,release_dates';
+      ? 'videos,watch/providers,aggregate_credits,recommendations,external_ids,content_ratings,keywords'
+      : 'videos,watch/providers,credits,recommendations,release_dates,keywords';
     return tmdb.get(key, `/${kind}/${id}`, { append_to_response: append, language: 'en-US' });
   },
 };
@@ -94,7 +203,8 @@ function parseTmdb(d, kind) {
     imdb: d.imdb_id || d.external_ids?.imdb_id || '',
     trailer: trailer?.key || '',
     certification: cert || '',
-    genres: tmdbGenres((d.genres || []).map((g) => g.id)),
+    genreIds: (d.genres || []).map((g) => g.id),
+    keywords: (d.keywords?.results || d.keywords?.keywords || []).map((k) => k.name),
     year: year(d.release_date || d.first_air_date),
     creators: (d.created_by || []).map((c) => c.name).slice(0, 3),
     directors: (d.credits?.crew || []).filter((c) => c.job === 'Director').map((c) => c.name).slice(0, 3),
@@ -295,6 +405,8 @@ function posterHue(url) {
 }
 
 // ---------- Everything for one show ----------
+// Bump when enrichShow starts returning new fields, so saved shows get refreshed.
+const EXT_VERSION = 2;
 // keys: { tmdb, omdb } – both optional. Higher-quality sources win when they have data.
 async function enrichShow(show, keys = {}) {
   const ext = { fetchedAt: Date.now() };
@@ -321,6 +433,7 @@ async function enrichShow(show, keys = {}) {
         const bgs = (e.images || []).filter((i) => i.type === 'background');
         const bg = bgs.find((i) => i.main) || bgs[0];
         ext.tvmazeId = tv.id;
+        ext.tvmazeGenres = tv.genres || [];
         ext.network = (tv.network || tv.webChannel)?.name || '';
         ext.status = tv.status || '';
         ext.tvmazeRating = tv.rating?.average || null;
@@ -383,6 +496,11 @@ async function enrichShow(show, keys = {}) {
       errors.push(err.message);
     }
   }
+
+  const tagInput = { tmdbIds: ext.genreIds || [], tvmaze: ext.tvmazeGenres || [], keywords: ext.keywords || [] };
+  ext.genres = buildGenres(tagInput);
+  ext.tags = buildTags(tagInput);
+  ext.v = EXT_VERSION;
 
   ext.hue = await posterHue(ext.poster || show.poster);
   ext.errors = errors;

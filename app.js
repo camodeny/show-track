@@ -22,7 +22,7 @@ function saveJSON(key, value) {
 
 let shows = loadJSON(STORE_KEY, []);
 let settings = { apiKey: '', model: DEFAULT_MODEL, tmdbKey: '', omdbKey: '', ...loadJSON(SETTINGS_KEY, {}) };
-const view = { status: 'all', genre: null, search: '', sort: 'match' };
+const view = { status: 'all', genre: null, tag: null, search: '', sort: 'match' };
 let pending = []; // links currently being identified
 let detailId = null;
 const detailUI = { season: null, expanded: false };
@@ -84,6 +84,13 @@ function canonicalGenre(g) {
   return s.replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+function canonicalTag(t) {
+  const s = String(t || '').trim();
+  if (!s) return null;
+  return TAGS.find((x) => x.toLowerCase() === s.toLowerCase()) || s.replace(/\b\w/g, (c) => c.toUpperCase());
+}
+const tagsOf = (s) => s.tags || [];
+
 function dayDiff(ms) {
   const a = new Date(ms); a.setHours(0, 0, 0, 0);
   const b = new Date(); b.setHours(0, 0, 0, 0);
@@ -137,7 +144,8 @@ const enriching = new Set();
 let lastSourceError = '';
 
 async function ensureEnriched(show, force = false) {
-  if (enriching.has(show.id) || (!force && show.ext && Date.now() - show.ext.fetchedAt < STALE_MS)) return;
+  const fresh = show.ext && show.ext.v === EXT_VERSION && Date.now() - show.ext.fetchedAt < STALE_MS;
+  if (enriching.has(show.id) || (!force && fresh)) return;
   enriching.add(show.id);
   try {
     const ext = await enrichShow(show, keys());
@@ -145,7 +153,9 @@ async function ensureEnriched(show, force = false) {
     if (!ext.eps?.length && show.ext?.eps?.length && ext.tvmazeId === show.ext.tvmazeId) ext.eps = show.ext.eps;
     show.ext = ext;
     if (ext.poster) show.poster = ext.poster;
-    if (!show.genres.length && ext.genres?.length) show.genres = ext.genres;
+    // TMDB/TVMaze genres and tags win over Gemini's guesses, unless you edited them yourself.
+    if (ext.genres?.length && (!show.genresEdited || !show.genres.length)) show.genres = ext.genres;
+    if (ext.tags?.length && (!show.tagsEdited || !show.tags?.length)) show.tags = ext.tags;
     if (!show.synopsis) show.synopsis = ext.overview || ext.summary || ext.extract || '';
     if (!show.year && ext.year) show.year = ext.year;
     if (ext.errors?.length && ext.errors[0] !== lastSourceError) {
@@ -297,6 +307,7 @@ const SHOW_SCHEMA = `{
   "year": number | null,       // first release year
   "type": "TV Series" | "Movie" | "Anime" | "Documentary" | "Miniseries" | "Other",
   "genres": string[],          // 1-4 from: ${GENRES.join(', ')}
+  "tags": string[],            // 2-5 specific sub-genres or vibes, preferably from: ${TAGS.join(', ')}
   "synopsis": string,          // 1-2 sentences, no spoilers
   "where_to_watch": string[],  // streaming services in the US, if known
   "critic_score": number | null, // typical audience rating out of 10 (e.g. IMDb)
@@ -333,6 +344,7 @@ function applyInfo(show, info) {
   if (info.year) show.year = Number(info.year) || show.year;
   if (info.type) show.type = info.type;
   if (Array.isArray(info.genres) && info.genres.length) show.genres = [...new Set(info.genres.map(canonicalGenre).filter(Boolean))];
+  if (Array.isArray(info.tags) && info.tags.length) show.tags = [...new Set(info.tags.map(canonicalTag).filter(Boolean))].slice(0, 6);
   if (info.synopsis) show.synopsis = info.synopsis;
   if (Array.isArray(info.where_to_watch)) show.platforms = info.where_to_watch.filter(Boolean);
   if (info.critic_score != null) show.criticScore = Number(info.critic_score) || null;
@@ -348,7 +360,7 @@ function findExisting(title, year) {
 
 function newShow() {
   return {
-    id: uid(), title: '', year: null, type: 'TV Series', genres: [], synopsis: '',
+    id: uid(), title: '', year: null, type: 'TV Series', genres: [], tags: [], synopsis: '',
     platforms: [], criticScore: null, confidence: null, links: [], poster: '', wikiTitle: '',
     status: 'want', rating: null, notes: '', watchedEps: [], addedAt: Date.now(),
   };
@@ -495,13 +507,17 @@ function addFromRec(rec) {
 }
 
 // ---------- Recommendation % ----------
-// Genre affinity learned from your star ratings, nudged by critic scores.
+// Genre and tag affinity learned from your star ratings, nudged by critic scores.
+// Tags are stored as "#Dystopian" so they don't collide with a genre of the same name.
+const features = (s) => [...s.genres, ...tagsOf(s).map((t) => '#' + t)];
+const featureLabel = (f) => f.replace(/^#/, '');
+
 function genreAffinity() {
   const sums = {}, counts = {};
   for (const s of shows) {
     if (!s.rating) continue;
     const v = (s.rating - 3) / 2; // 1★ → -1, 3★ → 0, 5★ → +1
-    for (const g of s.genres) {
+    for (const g of features(s)) {
       sums[g] = (sums[g] || 0) + v;
       counts[g] = (counts[g] || 0) + 1;
     }
@@ -519,9 +535,10 @@ function criticScore(show) {
 }
 
 function matchPercent(show, aff) {
-  const known = show.genres.filter((g) => g in aff);
+  const all = features(show);
+  const known = all.filter((g) => g in aff);
   const genreScore = known.length ? known.reduce((a, g) => a + aff[g], 0) / known.length : 0;
-  const coverage = show.genres.length ? known.length / show.genres.length : 0;
+  const coverage = all.length ? known.length / all.length : 0;
   const cs = criticScore(show);
   const critic = cs ? Math.max(-1, Math.min(1, (cs - 6.5) / 2.5)) : 0;
   const pct = 55 + 35 * genreScore * (0.5 + 0.5 * coverage) + 10 * critic;
@@ -532,7 +549,7 @@ function matchClass(p) { return p >= 75 ? 'good' : p >= 55 ? 'ok' : 'low'; }
 
 // Genres that pushed a show's score up, for the "why" line.
 function topReasons(show, aff) {
-  return show.genres.filter((g) => aff[g] > 0.1).sort((a, b) => aff[b] - aff[a]).slice(0, 2);
+  return features(show).filter((g) => aff[g] > 0.1).sort((a, b) => aff[b] - aff[a]).slice(0, 2).map(featureLabel);
 }
 
 function computeMatches() {
@@ -562,10 +579,20 @@ function render() {
     ...genres.map((g) => `<button class="chip ${view.genre === g ? 'active' : ''}" data-genre="${esc(g)}">${esc(g)}<span class="n">${genreCounts[g]}</span></button>`),
   ].join('');
 
+  // Nuanced tags, scoped to the chosen genre. Only tags shared by 2+ shows are useful as filters.
+  const inGenre = inStatus.filter((s) => !view.genre || s.genres.includes(view.genre));
+  const tagCounts = {};
+  for (const s of inGenre) for (const t of tagsOf(s)) tagCounts[t] = (tagCounts[t] || 0) + 1;
+  const tags = Object.keys(tagCounts).filter((t) => tagCounts[t] > 1 || t === view.tag)
+    .sort((a, b) => tagCounts[b] - tagCounts[a] || a.localeCompare(b)).slice(0, 24);
+  if (view.tag && !tagCounts[view.tag]) view.tag = null;
+  $('#tagChips').hidden = tags.length === 0;
+  $('#tagChips').innerHTML = tags.map((t) => `<button class="chip small ${view.tag === t ? 'active' : ''}" data-tag="${esc(t)}">${esc(t)}<span class="n">${tagCounts[t]}</span></button>`).join('');
+
   const q = view.search.toLowerCase();
-  const list = inStatus.filter((s) =>
-    (!view.genre || s.genres.includes(view.genre)) &&
-    (!q || [s.title, s.synopsis, s.notes, ...s.genres, ...(s.ext?.cast || []).map((c) => c.name)].join(' ').toLowerCase().includes(q)));
+  const list = inGenre.filter((s) =>
+    (!view.tag || tagsOf(s).includes(view.tag)) &&
+    (!q || [s.title, s.synopsis, s.notes, ...s.genres, ...tagsOf(s), ...(s.ext?.cast || []).map((c) => c.name)].join(' ').toLowerCase().includes(q)));
 
   const m = (s) => map.get(s.id) ?? -1;
   const sorters = {
@@ -580,7 +607,7 @@ function render() {
   const empty = shows.length === 0 && pending.length === 0;
   $('#emptyState').hidden = !empty;
   for (const id of ['#statusTabs', '.listbar']) $(id).hidden = empty;
-  if (empty) $('#genreChips').hidden = true;
+  if (empty) $('#genreChips').hidden = $('#tagChips').hidden = true;
 
   const pendingTiles = pending.map((p) => `<div class="tile pending">
       <div class="poster"><div class="pending-label"><span class="spinner"></span>Finding show…</div></div>
@@ -862,7 +889,7 @@ function renderDetail() {
     ${about ? `<div class="d-sec"><h3>About</h3>
       <p class="synopsis">${esc(detailUI.expanded && longAbout ? longAbout : about)}</p>
       ${longAbout ? `<button class="link-btn" data-act="more">${detailUI.expanded ? 'Show less' : 'Read more'}</button>` : ''}
-      <div class="tags">${s.genres.map((g) => `<span class="tag">${esc(g)}</span>`).join('')}</div>
+      <div class="tags">${s.genres.map((g) => `<span class="tag">${esc(g)}</span>`).join('')}${tagsOf(s).map((t) => `<span class="tag sub">${esc(t)}</span>`).join('')}</div>
     </div>` : ''}
 
     ${providersHTML(s) ? `<div class="d-sec"><h3>Where to watch</h3>${providersHTML(s)}</div>` : ''}
@@ -1029,6 +1056,7 @@ function openEdit(show, isNew = false) {
   f.year.value = show.year || '';
   f.type.value = show.type || 'TV Series';
   f.genres.value = show.genres.join(', ');
+  f.tags.value = tagsOf(show).join(', ');
   f.synopsis.value = show.synopsis || '';
   f.notes.value = show.notes || '';
   openSheet('#editSheet');
@@ -1039,7 +1067,12 @@ function readEditForm(target) {
   target.title = f.title.value.trim();
   target.year = Number(f.year.value) || null;
   target.type = f.type.value;
-  target.genres = [...new Set(f.genres.value.split(',').map(canonicalGenre).filter(Boolean))];
+  const genres = [...new Set(f.genres.value.split(',').map(canonicalGenre).filter(Boolean))];
+  const tags = [...new Set(f.tags.value.split(',').map(canonicalTag).filter(Boolean))];
+  if (genres.join() !== target.genres.join()) target.genresEdited = true;
+  if (tags.join() !== tagsOf(target).join()) target.tagsEdited = true;
+  target.genres = genres;
+  target.tags = tags;
   target.synopsis = f.synopsis.value.trim();
   target.notes = f.notes.value.trim();
 }
@@ -1086,6 +1119,7 @@ $('#refetchBtn').addEventListener('click', async () => {
     f.year.value = tmp.year || '';
     f.type.value = tmp.type;
     f.genres.value = tmp.genres.join(', ');
+    if (tmp.tags?.length) f.tags.value = tmp.tags.join(', ');
     f.synopsis.value = tmp.synopsis;
     toast('Details updated. Tap Save to keep them.');
   } catch (e) {
@@ -1267,6 +1301,12 @@ $('#genreChips').addEventListener('click', (e) => {
   const b = e.target.closest('[data-genre]');
   if (!b) return;
   view.genre = b.dataset.genre || null;
+  render();
+});
+$('#tagChips').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-tag]');
+  if (!b) return;
+  view.tag = view.tag === b.dataset.tag ? null : b.dataset.tag;
   render();
 });
 $('#searchToggle').addEventListener('click', () => {
