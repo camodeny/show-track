@@ -307,7 +307,7 @@ const SHOW_SCHEMA = `{
   "year": number | null,       // first release year
   "type": "TV Series" | "Movie" | "Anime" | "Documentary" | "Miniseries" | "Other",
   "genres": string[],          // 1-4 from: ${GENRES.join(', ')}
-  "tags": string[],            // 2-5 specific sub-genres or vibes, preferably from: ${TAGS.join(', ')}
+  "tags": string[],            // 2-6 specific sub-genres or vibes, preferably from: ${TAGS.join(', ')}
   "synopsis": string,          // 1-2 sentences, no spoilers
   "where_to_watch": string[],  // streaming services in the US, if known
   "critic_score": number | null, // typical audience rating out of 10 (e.g. IMDb)
@@ -344,7 +344,7 @@ function applyInfo(show, info) {
   if (info.year) show.year = Number(info.year) || show.year;
   if (info.type) show.type = info.type;
   if (Array.isArray(info.genres) && info.genres.length) show.genres = [...new Set(info.genres.map(canonicalGenre).filter(Boolean))];
-  if (Array.isArray(info.tags) && info.tags.length) show.tags = [...new Set(info.tags.map(canonicalTag).filter(Boolean))].slice(0, 6);
+  if (Array.isArray(info.tags) && info.tags.length) show.tags = [...new Set(info.tags.map(canonicalTag).filter(Boolean))].slice(0, MAX_TAGS);
   if (info.synopsis) show.synopsis = info.synopsis;
   if (Array.isArray(info.where_to_watch)) show.platforms = info.where_to_watch.filter(Boolean);
   if (info.critic_score != null) show.criticScore = Number(info.critic_score) || null;

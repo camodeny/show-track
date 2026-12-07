@@ -1,5 +1,5 @@
 // Caches the app shell so Show Track opens offline. Gemini and TikTok calls always go to the network.
-const CACHE = 'showtrack-v5';
+const CACHE = 'showtrack-v6';
 const RUNTIME = 'showtrack-runtime-v1';
 const SHELL = [
   './',

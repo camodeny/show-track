@@ -64,80 +64,163 @@ function buildGenres({ tmdbIds = [], tvmaze = [], keywords = [] }) {
   return [...new Set(out.map((g) => canonicalGenre(g)).filter(Boolean))].slice(0, 5);
 }
 
-// Nuanced tags from TMDB keywords, most defining first. Each rule matches whole keywords.
+// Nuanced tags from TMDB keywords. Each rule is tested against every keyword on its own.
+// Order matters: when a show matches more than MAX_TAGS, the earlier, more defining ones win.
 const TAG_RULES = [
-  ['Dystopian', /dystopi|totalitarian|surveillance state|authoritarian/],
+  // Sub-genres
+  ['Dystopian', /dystopi|totalitarian|surveillance state|authoritarian|fascis/],
   ['Post-Apocalyptic', /post[- ]apocalyp|apocalypse|end of the world|pandemic|outbreak/],
-  ['Time Travel', /time travel|time loop|time machine/],
-  ['Mind-Bending', /alternat(e|ive) (reality|universe)|parallel (world|universe)|multiverse|simulat|dream world|subconscious|^memory$|memory loss|amnesia|high concept|surreal/],
-  ['AI & Robots', /artificial intelligence|^a\.?i\.?$|robot|android|cyborg|sentient/],
-  ['Tech', /technology|hacker|hacking|cyber|virtual reality|social media|internet|silicon valley/],
-  ['Space', /outer space|spaceship|spacecraft|space travel|astronaut|space station|space opera|galax|planet/],
-  ['Aliens', /alien|extraterrestrial|first contact|ufo/],
-  ['Near Future', /near future|futuristic/],
-  ['Anthology', /anthology/],
-  ['Dark Comedy', /dark comedy|black comedy|dark humou?r/],
-  ['Satire', /satir|parody|spoof/],
+  ['Cyberpunk', /cyberpunk/],
+  ['Steampunk', /steampunk/],
+  ['Space Opera', /space opera|space adventure|intergalactic|galactic (empire|war)/],
+  ['Time Travel', /time travel|time loop|time machine|time[- ]manipulation/],
+  ['Isekai', /isekai|transported to another world|trapped in (a )?video game/],
+  ['Mecha', /\bmecha\b|giant robot/],
+  ['Dark Fantasy', /dark fantasy/],
+  ['Urban Fantasy', /urban fantasy/],
+  ['Epic Fantasy', /fantasy world|dragon|sword and sorcery|high fantasy|epic fantasy|medieval|elves/],
+  ['Psychological Thriller', /psychological thriller/],
+  ['Psychological Horror', /psychological horror/],
+  ['Folk Horror', /folk horror|pagan|cult ritual/],
+  ['Body Horror', /body horror|mutation|parasite/],
+  ['Found Footage', /found footage/],
+  ['Slasher', /slasher/],
+  ['Haunted House', /haunted house|haunted mansion|haunting/],
+  ['Creature Feature', /monster|creature|kaiju|werewolf/],
+  ['Zombies', /zombie|undead/],
+  ['Vampires', /vampire/],
+  ['Demons & Exorcism', /demon|exorcis|possession|^hell$|satan/],
+  ['Supernatural', /supernatural|ghost|paranormal|occult|curse|spirit|youkai|yokai/],
+  ['Magic', /magic|wizard|witch|sorcer|enchant/],
+  ['Mythology', /mytholog|greek god|norse|legend/],
+  ['Superpowers', /super ?power|supernatural power|special ability|telekines|mutant/],
+  ['Anti-Hero', /anti[- ]?hero|antihero|morally ambiguous|villain protagonist/],
+  ['Shōnen', /shounen|shonen/],
+  ['Slice of Life', /slice of life/],
+  ['Adult Animation', /adult animation/],
   ['Mockumentary', /mockumentary/],
-  ['Workplace', /workplace|^office$|office politics|coworker|co-worker|corporat/],
-  ['Psychological', /psycholog|psychopath|sociopath|narcissis|mental (illness|disorder)|schizophren|psychiatr|manipulation|paranoia|obsession|gaslight/],
-  ['Clones & Biotech', /clon(e|ing)|genetic|eugenic|biotech/],
-  ['Afterlife', /afterlife|heaven|purgatory|life after death/],
-  ['Double Lives', /identity (swap|theft)|double life|doppelg|impost[eo]r|secret identity/],
+  ['Sketch & Stand-Up', /sketch comedy|stand[- ]?up/],
+  ['Anthology', /anthology/],
+  ['Limited Series', /miniseries|limited series/],
+
+  // Crime & intrigue
+  ['Heist', /heist|robbery|bank robber|con artist|con man|swindl/],
   ['Serial Killer', /serial killer/],
   ['Whodunit', /whodunit|murder mystery|locked room|suspicious death/],
   ['Detective', /detective|investigat|private eye|sleuth/],
   ['Noir', /\bnoir\b/],
-  ['Police', /police|^cops?$/],
+  ['Police', /police|^cops?$|^fbi$/],
   ['Drug Trade', /drug (dealer|lord|cartel|trafficking|trade)|cartel|meth|cocaine|heroin|narco/],
   ['Organized Crime', /mafia|\bmob\b|gangster|organized crime|yakuza|crime family|\bgangs?\b/],
-  ['Heist', /heist|robbery|bank robber|con artist|con man|swindl/],
-  ['Legal', /^lawyers?$|attorney|courtroom|law firm|legal (drama|thriller)|^trial$/],
-  ['Medical', /^hospital$|doctor|surgeon|medical drama|nurse|paramedic/],
-  ['Political', /(?<!office )politic|president|white house|election|government|senat/],
+  ['Assassins', /assassin|hitman|hit man|contract killer/],
+  ['Cat & Mouse', /cat and mouse|manhunt|fugitive|on the run|chase/],
+  ['Missing Person', /missing person|disappearance|kidnap|abduct/],
   ['Spy', /\bspy\b|spies|espionage|secret agent|\bcia\b|mi6|undercover|kgb/],
   ['Conspiracy', /conspiracy|cover[- ]up|secret (organization|society)/],
   ['Cult', /\bcults?\b/],
-  ['Supernatural', /supernatural|ghost|haunt|demon|possession|paranormal|occult|curse/],
-  ['Zombies', /zombie|undead/],
-  ['Vampires', /vampire/],
-  ['Monsters', /monster|creature|kaiju|werewolf/],
-  ['Epic Fantasy', /fantasy world|dragon|sword and sorcery|high fantasy|epic fantasy|medieval/],
-  ['Magic', /magic|wizard|witch|sorcer/],
-  ['Mythology', /mytholog|greek god|norse/],
-  ['Survival', /survival|stranded|plane crash|wilderness/],
-  ['Revenge', /revenge|vengeance/],
   ['Prison', /prison|inmate|\bjail/],
-  ['Period Piece', /period (drama|piece)|\d\d?th century|victorian|regency|aristocra|\b1[89]\d0s\b/],
-  ['True Story', /based on (a )?true story|true crime|biograph|based on real/],
-  ['Coming of Age', /coming of age|growing up|adolescen|puberty/],
-  ['High School', /high school(?! teacher)|teen drama/],
-  ['College', /college|university|campus/],
-  ['Small Town', /small town|rural/],
-  ['Family Drama', /family (drama|relationships|secrets|business|dynamics|feud)|dysfunctional family|siblings/],
-  ['Rom-Com', /romantic comedy|rom-?com/],
-  ['Slasher', /slasher/],
-  ['Neo-Western', /neo-?western|modern western/],
-  ['Martial Arts', /martial arts|kung fu|samurai|ninja/],
+  ['Legal', /^lawyers?$|attorney|courtroom|law firm|legal (drama|thriller)|^trial$/],
+  ['Medical', /^hospital$|doctor|surgeon|medical drama|nurse|paramedic/],
+  ['Political', /(?<!office )politic|president|white house|election|senat|parliament/],
+  ['Palace Intrigue', /intrigue|power struggle|royal court|throne|succession|monarch|^king$|^queen$/],
+  ['Journalism', /journalis|reporter|newspaper|news anchor/],
+  ['Revenge', /revenge|vengeance/],
+  ['Survival', /survival|stranded|plane crash|wilderness|isolation/],
+  ['Disaster', /disaster|tsunami|earthquake|volcano|hurricane|sinking/],
+
+  // Themes
+  ['Mind-Bending', /alternat(e|ive) (reality|universe)|parallel (world|universe)|multiverse|simulat|dream world|subconscious|^memory$|memory loss|amnesia|high concept|surreal/],
+  ['Twisty', /plot twist|twist ending|unreliable narrator|nonlinear timeline|nonlinear narrative/],
+  ['AI & Robots', /artificial intelligence|^a\.?i\.?$|robot|android|cyborg|sentient|transhumanism/],
+  ['Tech', /technology|hacker|hacking|cyber|virtual reality|social media|internet|silicon valley/],
+  ['Gaming', /(?<!based on )video ?game|gamer|esports|virtual world/],
+  ['Space', /outer space|spaceship|spacecraft|space travel|astronaut|space station|planet/],
+  ['Aliens', /alien|extraterrestrial|first contact|ufo/],
+  ['Near Future', /near future|futuristic/],
+  ['Clones & Biotech', /clon(e|ing)|genetic|eugenic|biotech/],
+  ['Afterlife', /afterlife|heaven|purgatory|life after death|reincarnat/],
+  ['Double Lives', /identity (swap|theft)|double life|doppelg|impost[eo]r|secret identity|hidden identity|body swap/],
+  ['Psychological', /psycholog|psychopath|sociopath|narcissis|mental (illness|disorder)|schizophren|psychiatr|manipulation|paranoia|obsession|gaslight|split personality/],
+  ['Eat the Rich', /\bwealth|\brich\b|mogul|billionaire|eat the rich|privilege|upper class|class (divide|differences)|rich family/],
+  ['Social Commentary', /social (commentary|issues|satire|criticism)|racism|inequality|class struggle/],
+  ['Satire', /satir|parody|spoof/],
+  ['Addiction', /addiction|alcoholism|alcoholic|drug addict|recovering/],
+  ['Faith & Religion', /religio|christianity|priest|church|\bnun\b|faith/],
+  ['Workplace', /workplace|^office$|office politics|coworker|co-worker|corporat/],
+  ['Military', /military|army|soldier|navy|marines|platoon/],
+  ['World War II', /world war ii|nazi|holocaust/],
+  ['Ancient World', /ancient (rome|greece|egypt)|roman empire|viking|gladiator|^epic$/],
+  ['Pirates', /pirate/],
+  ['Quest', /quest|treasure hunt|treasure|journey to/],
+  ['Road Trip', /road trip|road movie/],
+  ['Underdog', /underdog|against all odds|tournament|competition|rivalry/],
+  ['Martial Arts', /martial arts|kung fu|samurai|ninja|swordplay|katana/],
   ['Sports', /\bsports?\b|football|basketball|baseball|boxing|soccer|hockey|racing|olympic/],
-  ['Music', /musician|singer|rock band|music industry|hip hop|rapper/],
+  ['Music', /musician|singer|rock band|music industry|hip hop|rapper|k-pop/],
   ['Cooking', /\bcook|chef|restaurant|kitchen|baking/],
-  ['LGBTQ+', /lgbt|\bgay\b|lesbian|queer|transgender/],
-  ['Dark & Gritty', /^dark$|gritty|^violent$|brutal|^bleak$/],
-  ['Cerebral', /intellectual|cerebral|philosoph/],
-  ['Feel-Good', /feel[- ]good|heartwarming|wholesome|^uplifting$|^hopeful$|^cozy$|lighthearted|joyful|comforting|whimsical/],
-  ['Based on a Book', /based on (novel|book|novel or book|short story)/],
-  ['Based on a Comic', /based on (comic|manga|graphic novel)/],
+  ['Animals', /^animals?$|^dog$|^cat$|^horse$|wildlife|nature documentary/],
+  ['Holiday', /christmas|holiday season|thanksgiving|santa claus/],
+
+  // Relationships
+  ['Slow-Burn Romance', /slow burn/],
+  ['Love Triangle', /love triangle|love polygon/],
+  ['Enemies to Lovers', /enemies to lovers|hate to love/],
+  ['Forbidden Love', /forbidden love|star[- ]crossed|secret relationship/],
+  ['First Love', /first love|teen romance|young love/],
+  ['Rom-Com', /romantic comedy|rom-?com/],
+  ['Found Family', /found family|chosen family|surrogate family/],
+  ['Friendship', /^friendship$|best friends?|group of friends|bromance|male friendship|female friendship/],
+  ['Family Drama', /family (drama|relationships|secrets|business|dynamics|feud|conflict)|dysfunctional family|siblings/],
+  ['Parenthood', /parenthood|single (mother|father|parent)|pregnan|parenting|motherhood|fatherhood/],
+  ['Coming of Age', /coming of age|growing up|adolescen|puberty/],
+  ['High School', /high school(?! teacher)|teen drama|school life/],
+  ['College', /college|university|campus/],
+  ['LGBTQ+', /lgbt|\bgay\b|lesbian|queer|transgender|boys' love/],
+  ['Female-Led', /female protagonist|strong female|female empowerment|feminis/],
+  ['Ensemble Cast', /ensemble cast|multiple storylines/],
+
+  // Tone
+  ['Dark Comedy', /dark comedy|black comedy|dark humou?r/],
+  ['Absurdist', /absurd|surrealism|slapstick|nonsense/],
+  ['Witty', /witty|clever dialogue|banter/],
+  ['Raunchy', /adult humou?r|raunchy|crude humou?r|stoner/],
+  ['Quirky', /quirky|eccentric|offbeat/],
+  ['Edge of Your Seat', /suspenseful|^tense$|^intense$|race against time|nail[- ]biting|thrilling|exhilarat/],
+  ['Slow Burn', /meditative|contemplative|introspective|reflective|wistful|slow[- ]paced/],
+  ['Moody', /atmospheric|moody|eerie|^somber$|melanchol|haunting/],
+  ['Tearjerker', /tearjerker|terminal illness|loss of (a )?loved one|grief|^tragic$|^tragedy$|bittersweet|dying and death/],
+  ['Dark & Gritty', /^dark$|gritty|^violent$|violence|brutal|^bleak$|^grim$|cruel/],
+  ['Gory', /\bgore\b|gory|splatter|torture/],
+  ['Cerebral', /intellectual|cerebral|philosoph|thought[- ]provoking/],
+  ['Feel-Good', /feel[- ]good|heartwarming|wholesome|^uplifting$|^hopeful$|^cozy$|lighthearted|joyful|comforting|whimsical|^cheerful$|optimistic/],
+  ['Inspiring', /inspirational|inspiring|true hero|overcoming adversity/],
+  ['Nostalgic', /nostalgi/],
+  ['Guilty Pleasure', /telenovela|soap opera|guilty pleasure|housewives|melodrama/],
+
+  // Setting & era
+  ['Period Piece', /period (drama|piece)|\d\d?th century|victorian|regency|aristocra|historical (drama|fiction)|\b1[89][0-6]0s\b/],
+  ['Retro', /\b19[789]0s\b/],
+  ['Small Town', /small town|rural|village/],
+  ['Big City', /new york city|^london|^tokyo|^paris/],
+  ['Island & Resort', /island|resort|vacation|luxury hotel/],
+  ['Neo-Western', /neo-?western|modern western/],
+
+  // Source
+  ['True Story', /based on (a )?true story|true crime|biograph|based on real/],
+  ['Based on a Book', /based on (novel|book|novel or book|short story|young adult novel|children's book|light novel|web novel)/],
+  ['Based on a Comic', /based on (comic|manga|graphic novel|webcomic|webtoon)/],
   ['Based on a Game', /based on (a )?video ?game/],
 ];
-// Tags that depend on a mix of genre and tone, like a cozy mystery: a murder to solve, but light.
-const COMBO_TAGS = ['Cozy Mystery', 'Cozy Fantasy', 'Comfort Comedy'];
+
+// Tags that need genres, ratings or a mix of keywords, like a cozy mystery: a murder to solve, but light.
+const COMBO_TAGS = ['Cozy Mystery', 'Cozy Fantasy', 'Comfort Comedy', 'Prestige Drama', 'Long-Running'];
 const TAGS = [...COMBO_TAGS, ...TAG_RULES.map(([t]) => t)];
+const MAX_TAGS = 8;
 
-const LIGHT_TONE = /lighthearted|playful|joyful|comforting|whimsical|charming|cozy|cosy|calm|feel[- ]good|heartwarming|wholesome|sympathetic|understated|quirky/;
-const DARK_TONE = /serial killer|grim|depressing|dreary|bleak|gritty|violent|brutal|child murder|disturbing|gore|torture|psychopath/;
+const LIGHT_TONE = /lighthearted|playful|joyful|comforting|whimsical|charming|cozy|cosy|calm|feel[- ]good|heartwarming|wholesome|sympathetic|understated|quirky|cheerful/;
+const DARK_TONE = /serial killer|grim|depressing|dreary|bleak|gritty|violent|brutal|child murder|disturbing|gore|torture|psychopath|dark comedy|satir|social commentary/;
 
-function comboTags(genres, kws) {
+function comboTags({ genres, kws, rating, votes, seasons }) {
   const has = (re) => kws.some((k) => re.test(k));
   const light = has(LIGHT_TONE) || genres.includes('Comedy') || genres.includes('Sitcom');
   const dark = has(DARK_TONE);
@@ -147,14 +230,21 @@ function comboTags(genres, kws) {
   if (has(/cos?zy (crime|mystery)|cosy crime|amateur (sleuth|detective)/) || (mystery && light && !dark)) out.push('Cozy Mystery');
   if (genres.includes('Fantasy') && has(/cozy|cosy|whimsical|heartwarming|wholesome|fairy tale|comforting/) && !dark) out.push('Cozy Fantasy');
   if ((genres.includes('Comedy') || genres.includes('Sitcom')) && has(/feel[- ]good|heartwarming|wholesome|comforting|found family|optimis/) && !dark) out.push('Comfort Comedy');
+  // Highly rated by lots of people, and a grown-up drama rather than a cartoon or reality show.
+  const notPrestige = ['Animation', 'Anime', 'Kids', 'Reality', 'Family', 'Romance', 'Talk Show', 'Game Show'].some((g) => genres.includes(g)) || seasons >= 8;
+  if (genres.includes('Drama') && rating >= 8.2 && votes >= 1000 && !notPrestige) out.push('Prestige Drama');
+  if (seasons >= 8) out.push('Long-Running');
   return out;
 }
 
-function buildTags({ keywords = [], tvmaze = [], genres = [] }) {
+function buildTags({ keywords = [], tvmaze = [], genres = [], rating = 0, votes = 0, seasons = 0 }) {
   const kws = keywords.map((k) => k.toLowerCase());
-  const out = [...comboTags(genres, kws), ...TAG_RULES.filter(([, re]) => kws.some((k) => re.test(k))).map(([t]) => t)];
+  const out = [
+    ...comboTags({ genres, kws, rating, votes, seasons }),
+    ...TAG_RULES.filter(([, re]) => kws.some((k) => re.test(k))).map(([t]) => t),
+  ];
   for (const g of tvmaze) if (TVMAZE_TAG[g]) out.push(TVMAZE_TAG[g]);
-  return [...new Set(out)].slice(0, 6);
+  return [...new Set(out)].slice(0, MAX_TAGS);
 }
 
 const tmdb = {
@@ -217,6 +307,7 @@ function parseTmdb(d, kind) {
     tagline: d.tagline || '',
     overview: d.overview || '',
     tmdbRating: d.vote_count > 20 ? Math.round(d.vote_average * 10) / 10 : null,
+    tmdbVotes: d.vote_count || 0,
     runtime: d.runtime || d.episode_run_time?.[0] || null,
     seasons: d.number_of_seasons || null,
     episodeCount: d.number_of_episodes || null,
@@ -426,7 +517,7 @@ function posterHue(url) {
 
 // ---------- Everything for one show ----------
 // Bump when enrichShow starts returning new fields, so saved shows get refreshed.
-const EXT_VERSION = 3;
+const EXT_VERSION = 4;
 // keys: { tmdb, omdb } – both optional. Higher-quality sources win when they have data.
 async function enrichShow(show, keys = {}) {
   const ext = { fetchedAt: Date.now() };
@@ -519,7 +610,7 @@ async function enrichShow(show, keys = {}) {
 
   const tagInput = { tmdbIds: ext.genreIds || [], tvmaze: ext.tvmazeGenres || [], keywords: ext.keywords || [] };
   ext.genres = buildGenres(tagInput);
-  ext.tags = buildTags({ ...tagInput, genres: ext.genres });
+  ext.tags = buildTags({ ...tagInput, genres: ext.genres, rating: ext.tmdbRating, votes: ext.tmdbVotes, seasons: ext.seasons });
   ext.v = EXT_VERSION;
 
   ext.hue = await posterHue(ext.poster || show.poster);
